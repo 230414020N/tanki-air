@@ -350,10 +350,14 @@ async function fetchThingSpeakChannel(
 
     if (!resp.ok) {
       const text = await resp.text().catch(() => '');
+      const hint =
+        resp.status === 404
+          ? ' (Channel ID not found or private channel missing Read API Key)'
+          : '';
       return {
         ok: false,
         latencyMs,
-        error: `ThingSpeak returned HTTP ${resp.status}${text ? `: ${text.slice(0, 120)}` : ''}`,
+        error: `ThingSpeak returned HTTP ${resp.status}${hint}${text ? `: ${text.slice(0, 120)}` : ''}`,
       };
     }
 
@@ -455,10 +459,19 @@ function reconcileControlChannelFeeds(feeds: ThingSpeakFeedEntry[]): boolean {
   const ordered = [...feeds].sort((a, b) => a.entry_id - b.entry_id);
 
   for (const feed of ordered) {
-    const ackCmdId = parseNumericField(feed.field3);
-    const ackStatusCode = parseNumericField(feed.field4);
+    const f3Num = parseNumericField(feed.field3);
+    const f4Num = parseNumericField(feed.field4);
+    const f5Num = parseNumericField(feed.field5);
     const deviceStateField = feed.field5 ? String(feed.field5).trim() : '';
     const deviceRespField = feed.field6 ? String(feed.field6).trim() : '';
+
+    // Support both standard mapping (field3=ackCmdId, field4=ackStatus)
+    // and channel schemas where field5=ACK_ID and field4=Command_Status
+    const matchedF3 = f3Num !== null ? state.commands.find((c) => c.commandId === Math.round(f3Num)) : undefined;
+    const matchedF5 = f5Num !== null ? state.commands.find((c) => c.commandId === Math.round(f5Num)) : undefined;
+    const cmd = matchedF3 ?? matchedF5;
+    const ackCmdId = matchedF3 ? f3Num : matchedF5 ? f5Num : null;
+    const ackStatusCode = f4Num;
 
     if (deviceStateField) {
       const upper = deviceStateField.toUpperCase();
@@ -478,7 +491,6 @@ function reconcileControlChannelFeeds(feeds: ThingSpeakFeedEntry[]): boolean {
     }
 
     if (ackCmdId !== null && ackStatusCode !== null) {
-      const cmd = state.commands.find((c) => c.commandId === Math.round(ackCmdId));
       if (cmd && cmd.status !== 'EXECUTED' && cmd.status !== 'FAILED') {
         if (ackStatusCode === 1 && cmd.status === 'PENDING') {
           cmd.status = 'RECEIVED';
@@ -636,6 +648,20 @@ function scheduleDemoCommandAck(commandId: number, commandCode: CommandCode): vo
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
+
+  app.get('/favicon.ico', (_req, res) => {
+    res.status(204).end();
+  });
+
+  // Backward-compatible auth status (authentication disabled per user request)
+  app.get('/api/auth/status', (_req, res) => {
+    res.json({
+      authenticated: true,
+      needsSetup: false,
+      envPasscodeActive: false,
+      expiresAt: null,
+    });
+  });
 
   // Public non-secret config for display/thresholds
   app.get('/api/public-config', (_req, res) => {
@@ -1155,6 +1181,10 @@ async function startServer(): Promise<void> {
     }
 
     res.json(result);
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
   });
 
   // Vite Dev Middleware or Static Production Serving
