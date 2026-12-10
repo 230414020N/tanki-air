@@ -1,0 +1,6 @@
+{
+  "name": "Smart Water Tank Monitoring System",
+  "description": "Industrial IoT dashboard for ESP32 ultrasonic water level, DHT22 climate telemetry, and two-way ThingSpeak remote device control with command acknowledgment.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
