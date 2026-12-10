@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { COMMAND_DEFINITIONS } from '../../shared/types.ts';
 import type { CommandCode, CommandRecord, CommandStatus } from '../../shared/types.ts';
-import { AuthGate } from '../components/AuthGate.tsx';
 import { useIoT } from '../context/IoTContext.tsx';
 import { formatTimestampFull } from '../utils/telemetry.ts';
 
@@ -195,8 +194,7 @@ export function DeviceControlPage() {
   };
 
   return (
-    <AuthGate areaLabel="Device Control">
-      <div className="space-y-6">
+    <div className="space-y-6">
         {/* Live Mode Control Channel Warning */}
         {publicConfig.mode === 'live' && !publicConfig.controlConfigured && (
           <div className="rounded-xl bg-amber-950/40 border border-amber-500/40 p-4 flex items-start gap-3 text-xs text-amber-200">
@@ -404,6 +402,5 @@ export function DeviceControlPage() {
           </div>
         </div>
       </div>
-    </AuthGate>
   );
 }

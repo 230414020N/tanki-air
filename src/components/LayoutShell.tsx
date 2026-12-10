@@ -7,8 +7,6 @@ import {
   Container,
   History,
   LayoutDashboard,
-  Lock,
-  LogOut,
   Menu,
   RefreshCw,
   Settings,
@@ -30,7 +28,6 @@ interface NavItem {
   id: NavPageId;
   label: string;
   Icon: typeof LayoutDashboard;
-  protected?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -38,9 +35,9 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'monitoring', label: 'Live Monitoring', Icon: Activity },
   { id: 'tank', label: 'Water Tank', Icon: Container },
   { id: 'analytics', label: 'Sensor Analytics', Icon: BarChart3 },
-  { id: 'control', label: 'Device Control', Icon: Sliders, protected: true },
+  { id: 'control', label: 'Device Control', Icon: Sliders },
   { id: 'history', label: 'History', Icon: History },
-  { id: 'settings', label: 'Settings', Icon: Settings, protected: true },
+  { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
 interface LayoutShellProps {
@@ -53,10 +50,8 @@ export function LayoutShell({ activePage, onNavigate, children }: LayoutShellPro
   const {
     telemetry,
     publicConfig,
-    authStatus,
     isRefreshing,
     refreshNow,
-    logout,
   } = useIoT();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -128,9 +123,6 @@ export function LayoutShell({ activePage, onNavigate, children }: LayoutShellPro
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {item.protected && !authStatus.authenticated && (
-                    <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  )}
                 </button>
               );
             })}
@@ -180,17 +172,6 @@ export function LayoutShell({ activePage, onNavigate, children }: LayoutShellPro
 
           {/* Zone 3: Primary Action */}
           <div className="flex items-center gap-2.5 shrink-0">
-            {authStatus.authenticated && (
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                title="Lock operator session"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Lock</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => void refreshNow()}

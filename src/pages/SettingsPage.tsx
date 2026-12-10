@@ -12,12 +12,11 @@ import type {
   SettingsPayload,
   TestConnectionResponse,
 } from '../../shared/types.ts';
-import { AuthGate } from '../components/AuthGate.tsx';
 import { useIoT } from '../context/IoTContext.tsx';
 import { api } from '../services/api.ts';
 
 export function SettingsPage() {
-  const { authToken, refreshAuthAndConfig, refreshNow } = useIoT();
+  const { refreshPublicConfig, refreshNow } = useIoT();
 
   const [loaded, setLoaded] = useState<SettingsPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -55,10 +54,9 @@ export function SettingsPage() {
   const [showFirmwareGuide, setShowFirmwareGuide] = useState(false);
 
   const loadSettings = useCallback(async () => {
-    if (!authToken) return;
     setLoading(true);
     try {
-      const data = await api.getSettings(authToken);
+      const data = await api.getSettings();
       setLoaded(data);
       setChannelId(data.thingSpeak.channelId);
       setUseSameChannelForControl(data.thingSpeak.useSameChannelForControl);
@@ -85,7 +83,7 @@ export function SettingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [authToken]);
+  }, []);
 
   useEffect(() => {
     void loadSettings();
@@ -93,7 +91,6 @@ export function SettingsPage() {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (!authToken) return;
     setSaving(true);
     setSaveMessage(null);
     try {
@@ -123,10 +120,9 @@ export function SettingsPage() {
             commandTimeoutSec,
           },
         },
-        authToken,
       );
       await loadSettings();
-      await refreshAuthAndConfig();
+      await refreshPublicConfig();
       await refreshNow();
       setSaveMessage({
         type: 'success',
@@ -143,7 +139,6 @@ export function SettingsPage() {
   };
 
   const handleTestConnection = async () => {
-    if (!authToken) return;
     setTesting(true);
     setTestResult(null);
     try {
@@ -155,7 +150,6 @@ export function SettingsPage() {
           controlReadApiKey: controlReadApiKey || undefined,
           useSameChannelForControl,
         },
-        authToken,
       );
       setTestResult(res);
     } catch (err) {
@@ -175,14 +169,12 @@ export function SettingsPage() {
       | 'clearControlReadApiKey'
       | 'clearControlWriteApiKey',
   ) => {
-    if (!authToken) return;
-    await api.updateSettings({ thingSpeak: { [keyField]: true } }, authToken);
+    await api.updateSettings({ thingSpeak: { [keyField]: true } });
     await loadSettings();
   };
 
   return (
-    <AuthGate areaLabel="Settings">
-      <form onSubmit={handleSave} className="space-y-6">
+    <form onSubmit={handleSave} className="space-y-6">
         {/* Security Notice */}
         <div className="rounded-xl bg-[#0B1221] border border-slate-800/90 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-slate-300">
@@ -627,6 +619,5 @@ export function SettingsPage() {
           </button>
         </div>
       </form>
-    </AuthGate>
   );
 }

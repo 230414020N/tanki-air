@@ -14,29 +14,23 @@ import {
 } from '../../shared/types.ts';
 import type {
   ActivityEvent,
-  AuthStatusResponse,
   CommandCode,
   CommandRecord,
   PublicSystemConfig,
   TelemetrySnapshot,
 } from '../../shared/types.ts';
-import { api, ApiError } from '../services/api.ts';
+import { api } from '../services/api.ts';
 
 interface IoTContextValue {
   telemetry: TelemetrySnapshot | null;
   publicConfig: PublicSystemConfig;
   activityEvents: ActivityEvent[];
-  authStatus: AuthStatusResponse;
-  authToken: string | null;
   isLoading: boolean;
   isRefreshing: boolean;
   fetchError: string | null;
   refreshNow: (resultsCount?: number) => Promise<void>;
-  setupAdminPassword: (password: string) => Promise<void>;
-  login: (password: string) => Promise<void>;
-  logout: () => Promise<void>;
   dispatchCommand: (code: Exclude<CommandCode, 0>) => Promise<CommandRecord>;
-  refreshAuthAndConfig: () => Promise<void>;
+  refreshPublicConfig: () => Promise<void>;
 }
 
 const IoTContext = createContext<IoTContextValue | null>(null);
@@ -49,20 +43,10 @@ const DEFAULT_PUBLIC_CONFIG: PublicSystemConfig = {
   dashboardConfig: DEFAULT_DASHBOARD_CONFIG,
 };
 
-const DEFAULT_AUTH_STATUS: AuthStatusResponse = {
-  authenticated: false,
-  needsSetup: false,
-  envPasscodeActive: false,
-  expiresAt: null,
-};
-
 export function IoTProvider({ children }: { children: ReactNode }) {
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [publicConfig, setPublicConfig] = useState<PublicSystemConfig>(DEFAULT_PUBLIC_CONFIG);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
-  const [authStatus, setAuthStatus] = useState<AuthStatusResponse>(DEFAULT_AUTH_STATUS);
-  // Bearer token held strictly in React memory (never persisted to localStorage/sessionStorage)
-  const [authToken, setAuthToken] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -70,21 +54,14 @@ export function IoTProvider({ children }: { children: ReactNode }) {
 
   const resultsLimitRef = useRef(120);
 
-  const refreshAuthAndConfig = useCallback(async () => {
+  const refreshPublicConfig = useCallback(async () => {
     try {
-      const [cfg, auth] = await Promise.all([
-        api.getPublicConfig(),
-        api.getAuthStatus(authToken),
-      ]);
+      const cfg = await api.getPublicConfig();
       setPublicConfig(cfg);
-      setAuthStatus(auth);
-      if (authToken && !auth.authenticated) {
-        setAuthToken(null);
-      }
     } catch {
-      // Keep existing state on transient config fetch error
+      // Keep existing config on transient fetch error
     }
-  }, [authToken]);
+  }, []);
 
   const refreshNow = useCallback(async (resultsCount?: number) => {
     if (typeof resultsCount === 'number') {
@@ -109,11 +86,10 @@ export function IoTProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshAuthAndConfig();
+    void refreshPublicConfig();
     void refreshNow(120);
-  }, [refreshAuthAndConfig, refreshNow]);
+  }, [refreshPublicConfig, refreshNow]);
 
-  // Adaptive polling: faster when waiting for an ESP32 ACK, otherwise configured refresh interval
   const hasPendingAck = useMemo(() => {
     return (
       telemetry?.commands.some(
@@ -131,80 +107,30 @@ export function IoTProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [hasPendingAck, publicConfig.dashboardConfig.autoRefreshIntervalSec, refreshNow]);
 
-  const setupAdminPassword = useCallback(
-    async (password: string) => {
-      const res = await api.setupAdminPassword(password);
-      setAuthToken(res.token);
-      setAuthStatus({
-        authenticated: true,
-        needsSetup: false,
-        envPasscodeActive: false,
-        expiresAt: res.expiresAt,
-      });
-    },
-    [],
-  );
-
-  const login = useCallback(async (password: string) => {
-    const res = await api.login(password);
-    setAuthToken(res.token);
-    setAuthStatus((prev) => ({
-      ...prev,
-      authenticated: true,
-      needsSetup: false,
-      expiresAt: res.expiresAt,
-    }));
-  }, []);
-
-  const logout = useCallback(async () => {
-    try {
-      await api.logout(authToken);
-    } finally {
-      setAuthToken(null);
-      setAuthStatus((prev) => ({
-        ...prev,
-        authenticated: false,
-        expiresAt: null,
-      }));
-    }
-  }, [authToken]);
-
   const dispatchCommand = useCallback(
     async (code: Exclude<CommandCode, 0>): Promise<CommandRecord> => {
-      if (!authToken) {
-        throw new ApiError(401, 'Sign in required to send commands to ESP32.');
-      }
       try {
-        const res = await api.sendCommand(code, authToken);
+        const res = await api.sendCommand(code);
         await refreshNow();
         return res.command;
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          setAuthToken(null);
-          setAuthStatus((prev) => ({ ...prev, authenticated: false, expiresAt: null }));
-        }
         await refreshNow();
         throw err;
       }
     },
-    [authToken, refreshNow],
+    [refreshNow],
   );
 
   const value: IoTContextValue = {
     telemetry,
     publicConfig,
     activityEvents,
-    authStatus,
-    authToken,
     isLoading,
     isRefreshing,
     fetchError,
     refreshNow,
-    setupAdminPassword,
-    login,
-    logout,
     dispatchCommand,
-    refreshAuthAndConfig,
+    refreshPublicConfig,
   };
 
   return <IoTContext.Provider value={value}>{children}</IoTContext.Provider>;

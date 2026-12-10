@@ -1,6 +1,5 @@
 import type {
   ActivityEvent,
-  AuthStatusResponse,
   CommandCode,
   CommandRecord,
   PublicSystemConfig,
@@ -18,17 +17,10 @@ class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(
-  url: string,
-  options: RequestInit = {},
-  token?: string | null,
-): Promise<T> {
+async function requestJson<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
-  }
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
   }
 
   const res = await fetch(url, {
@@ -63,76 +55,33 @@ export const api = {
     return requestJson<{ events: ActivityEvent[] }>('/api/activity');
   },
 
-  getAuthStatus(token: string | null): Promise<AuthStatusResponse> {
-    return requestJson<AuthStatusResponse>('/api/auth/status', {}, token);
-  },
-
-  setupAdminPassword(password: string): Promise<{ token: string; expiresAt: string }> {
-    return requestJson<{ token: string; expiresAt: string }>('/api/auth/setup', {
+  sendCommand(commandCode: Exclude<CommandCode, 0>): Promise<{ command: CommandRecord }> {
+    return requestJson<{ command: CommandRecord }>('/api/commands', {
       method: 'POST',
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ commandCode }),
     });
   },
 
-  login(password: string): Promise<{ token: string; expiresAt: string }> {
-    return requestJson<{ token: string; expiresAt: string }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ password }),
-    });
-  },
-
-  logout(token: string | null): Promise<{ ok: boolean }> {
-    return requestJson<{ ok: boolean }>(
-      '/api/auth/logout',
-      { method: 'POST' },
-      token,
-    );
-  },
-
-  sendCommand(
-    commandCode: Exclude<CommandCode, 0>,
-    token: string,
-  ): Promise<{ command: CommandRecord }> {
-    return requestJson<{ command: CommandRecord }>(
-      '/api/commands',
-      {
-        method: 'POST',
-        body: JSON.stringify({ commandCode }),
-      },
-      token,
-    );
-  },
-
-  getSettings(token: string): Promise<SettingsPayload> {
-    return requestJson<SettingsPayload>('/api/settings', {}, token);
+  getSettings(): Promise<SettingsPayload> {
+    return requestJson<SettingsPayload>('/api/settings');
   },
 
   updateSettings(
     payload: SettingsUpdateRequest,
-    token: string,
   ): Promise<{ ok: boolean; mode: 'demo' | 'live' }> {
-    return requestJson<{ ok: boolean; mode: 'demo' | 'live' }>(
-      '/api/settings',
-      {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      },
-      token,
-    );
+    return requestJson<{ ok: boolean; mode: 'demo' | 'live' }>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 
   testConnection(
     payload: SettingsUpdateRequest['thingSpeak'],
-    token: string,
   ): Promise<TestConnectionResponse> {
-    return requestJson<TestConnectionResponse>(
-      '/api/settings/test-connection',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload ?? {}),
-      },
-      token,
-    );
+    return requestJson<TestConnectionResponse>('/api/settings/test-connection', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    });
   },
 };
 

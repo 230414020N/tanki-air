@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import type { NextFunction, Request, Response } from 'express';
 import {
   COMMAND_DEFINITIONS,
   DEFAULT_DASHBOARD_CONFIG,
@@ -13,7 +12,6 @@ import {
 } from './shared/types.ts';
 import type {
   ActivityEvent,
-  AuthStatusResponse,
   CommandCode,
   CommandRecord,
   DashboardConfig,
@@ -39,7 +37,6 @@ interface StoredThingSpeakSecrets {
 }
 
 interface PersistedState {
-  adminPasswordHash: string | null;
   thingSpeak: StoredThingSpeakSecrets;
   sensor: SensorConfig;
   dashboard: DashboardConfig;
@@ -81,14 +78,6 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STATE_FILE = path.resolve(DATA_DIR, 'iot-state.json');
 const THINGSPEAK_BASE_URL = 'https://api.thingspeak.com';
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
-
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
-const revokedTokens = new Map<string, number>();
-
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -97,7 +86,6 @@ function ensureDataDir(): void {
 
 function createInitialState(): PersistedState {
   return {
-    adminPasswordHash: null,
     thingSpeak: {
       channelId: (process.env.THINGSPEAK_CHANNEL_ID ?? '').trim(),
       readApiKey: (process.env.THINGSPEAK_READ_API_KEY ?? '').trim(),
@@ -132,7 +120,6 @@ function loadState(): PersistedState {
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     const defaults = createInitialState();
     return {
-      adminPasswordHash: parsed.adminPasswordHash ?? null,
       thingSpeak: { ...defaults.thingSpeak, ...(parsed.thingSpeak ?? {}) },
       sensor: { ...defaults.sensor, ...(parsed.sensor ?? {}) },
       dashboard: { ...defaults.dashboard, ...(parsed.dashboard ?? {}) },
@@ -183,111 +170,6 @@ function pushActivityEvent(
   if (state.activityEvents.length > 200) {
     state.activityEvents = state.activityEvents.slice(0, 200);
   }
-}
-
-function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
-}
-
-function verifyPasswordHash(password: string, storedHash: string): boolean {
-  const parts = storedHash.split(':');
-  if (parts.length !== 2) return false;
-  const [salt, hexDigest] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
-  const expected = Buffer.from(hexDigest, 'hex');
-  if (derived.length !== expected.length) return false;
-  return crypto.timingSafeEqual(derived, expected);
-}
-
-function verifyEnvPasscode(candidate: string): boolean {
-  const configured = (process.env.ADMIN_PASSCODE ?? '').trim();
-  if (!configured) return false;
-  const a = crypto.createHash('sha256').update(candidate).digest();
-  const b = crypto.createHash('sha256').update(configured).digest();
-  return crypto.timingSafeEqual(a, b);
-}
-
-function createSessionToken(): { token: string; expiresAt: string } {
-  const expMs = Date.now() + TOKEN_TTL_MS;
-  const payloadObj = {
-    sub: 'operator',
-    jti: crypto.randomBytes(12).toString('hex'),
-    exp: expMs,
-  };
-  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(payloadB64)
-    .digest('base64url');
-  return {
-    token: `${payloadB64}.${sig}`,
-    expiresAt: new Date(expMs).toISOString(),
-  };
-}
-
-function verifySessionToken(
-  token: string,
-): { valid: true; expiresAt: string; jti: string } | { valid: false } {
-  const now = Date.now();
-  for (const [jti, exp] of revokedTokens.entries()) {
-    if (exp <= now) revokedTokens.delete(jti);
-  }
-
-  const parts = token.split('.');
-  if (parts.length !== 2) return { valid: false };
-  const [payloadB64, providedSig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(payloadB64)
-    .digest('base64url');
-
-  const a = Buffer.from(providedSig, 'utf8');
-  const b = Buffer.from(expectedSig, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return { valid: false };
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-      jti?: string;
-      exp?: number;
-    };
-    if (!parsed.exp || parsed.exp <= now || !parsed.jti) {
-      return { valid: false };
-    }
-    if (revokedTokens.has(parsed.jti)) {
-      return { valid: false };
-    }
-    return {
-      valid: true,
-      expiresAt: new Date(parsed.exp).toISOString(),
-      jti: parsed.jti,
-    };
-  } catch {
-    return { valid: false };
-  }
-}
-
-function extractBearerToken(req: Request): string | null {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  return authHeader.slice(7).trim() || null;
-}
-
-function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const token = extractBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required for this operation.' });
-    return;
-  }
-  const verified = verifySessionToken(token);
-  if (!verified.valid) {
-    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
-    return;
-  }
-  next();
 }
 
 function maskSecret(secret: string): string {
@@ -755,99 +637,6 @@ async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
 
-  // Auth status
-  app.get('/api/auth/status', (req, res) => {
-    const envPasscodeActive = Boolean((process.env.ADMIN_PASSCODE ?? '').trim());
-    const needsSetup = !envPasscodeActive && !state.adminPasswordHash;
-    const token = extractBearerToken(req);
-    const verified = token ? verifySessionToken(token) : { valid: false as const };
-
-    const payload: AuthStatusResponse = {
-      authenticated: verified.valid,
-      needsSetup,
-      envPasscodeActive,
-      expiresAt: verified.valid ? verified.expiresAt : null,
-    };
-    res.json(payload);
-  });
-
-  // First-run admin password setup (disabled if ADMIN_PASSCODE env or already claimed)
-  app.post('/api/auth/setup', (req, res) => {
-    const envPasscodeActive = Boolean((process.env.ADMIN_PASSCODE ?? '').trim());
-    if (envPasscodeActive) {
-      res.status(403).json({
-        error: 'Admin passcode is managed via environment configuration.',
-      });
-      return;
-    }
-    if (state.adminPasswordHash) {
-      res.status(409).json({
-        error: 'Admin password has already been configured. Please sign in.',
-      });
-      return;
-    }
-
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 6 || password.length > 128) {
-      res.status(400).json({
-        error: 'Password must be between 6 and 128 characters.',
-      });
-      return;
-    }
-
-    state.adminPasswordHash = hashPassword(password);
-    pushActivityEvent(
-      'SYSTEM',
-      'INFO',
-      'Operator credentials initialized',
-      'Admin passcode claimed for Device Control and Settings access.',
-    );
-    saveState(state);
-
-    const session = createSessionToken();
-    res.status(201).json(session);
-  });
-
-  // Operator login
-  app.post('/api/auth/login', (req, res) => {
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!password) {
-      res.status(400).json({ error: 'Password is required.' });
-      return;
-    }
-
-    const envPasscodeActive = Boolean((process.env.ADMIN_PASSCODE ?? '').trim());
-    let valid = false;
-
-    if (envPasscodeActive) {
-      valid = verifyEnvPasscode(password);
-    } else if (state.adminPasswordHash) {
-      valid = verifyPasswordHash(password, state.adminPasswordHash);
-    } else {
-      res.status(409).json({ error: 'Initial admin setup required before sign in.' });
-      return;
-    }
-
-    if (!valid) {
-      res.status(401).json({ error: 'Invalid operator passcode.' });
-      return;
-    }
-
-    const session = createSessionToken();
-    res.json(session);
-  });
-
-  app.post('/api/auth/logout', (req, res) => {
-    const token = extractBearerToken(req);
-    if (token) {
-      const verified = verifySessionToken(token);
-      if (verified.valid) {
-        revokedTokens.set(verified.jti, Date.parse(verified.expiresAt));
-      }
-    }
-    res.json({ ok: true });
-  });
-
   // Public non-secret config for display/thresholds
   app.get('/api/public-config', (_req, res) => {
     const monitoringConfigured = isMonitoringConfigured();
@@ -961,8 +750,8 @@ async function startServer(): Promise<void> {
     res.json({ events: state.activityEvents.slice(0, 100) });
   });
 
-  // Two-Way Command Dispatch (Protected)
-  app.post('/api/commands', requireAuth, async (req, res) => {
+  // Two-Way Command Dispatch
+  app.post('/api/commands', async (req, res) => {
     const rawCode = Number(req.body?.commandCode);
     if (![1, 2, 3, 4, 5].includes(rawCode)) {
       res.status(400).json({
@@ -1118,8 +907,8 @@ async function startServer(): Promise<void> {
     }
   });
 
-  // Protected Settings Read (masked keys only — never sends raw API keys to browser)
-  app.get('/api/settings', requireAuth, (_req, res) => {
+  // Settings Read (masked keys only — never sends raw API keys to browser)
+  app.get('/api/settings', (_req, res) => {
     const payload: SettingsPayload = {
       thingSpeak: {
         channelId: state.thingSpeak.channelId,
@@ -1140,8 +929,8 @@ async function startServer(): Promise<void> {
     res.json(payload);
   });
 
-  // Protected Settings Update
-  app.put('/api/settings', requireAuth, (req, res) => {
+  // Settings Update
+  app.put('/api/settings', (req, res) => {
     const body = (req.body ?? {}) as SettingsUpdateRequest;
 
     if (body.thingSpeak) {
@@ -1295,8 +1084,8 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Protected Test ThingSpeak Connection
-  app.post('/api/settings/test-connection', requireAuth, async (req, res) => {
+  // Test ThingSpeak Connection
+  app.post('/api/settings/test-connection', async (req, res) => {
     const body = (req.body ?? {}) as SettingsUpdateRequest['thingSpeak'];
 
     const monChannelId = (body?.channelId ?? state.thingSpeak.channelId).trim();

@@ -122,13 +122,6 @@ export interface ActivityEvent {
   detail: string;
 }
 
-export interface AuthStatusResponse {
-  authenticated: boolean;
-  needsSetup: boolean;
-  envPasscodeActive: boolean;
-  expiresAt: string | null;
-}
-
 export interface SettingsPayload {
   thingSpeak: ThingSpeakPublicSettings;
   sensor: SensorConfig;
